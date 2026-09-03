@@ -8,7 +8,7 @@ const supabase = createBrowserClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 )
 
-type Canal = 'whatsapp' | 'uber_eats' | 'rappi' | 'didi_food' | 'tianguis'
+type Canal = 'whatsapp' | 'uber_eats' | 'rappi' | 'didi_food' | 'tianguis' | 'local'
 type MetodoPago = 'tarjeta' | 'efectivo' | 'transferencia' | 'terminal'
 
 const CANAL_INFO: Record<Canal, { label: string; color: string; bg: string }> = {
@@ -17,6 +17,7 @@ const CANAL_INFO: Record<Canal, { label: string; color: string; bg: string }> = 
   rappi:     { label:'Rappi',     color:'#ff441f', bg:'rgba(255,68,31,0.12)' },
   didi_food: { label:'DiDi Food', color:'#ff6b00', bg:'rgba(255,107,0,0.12)' },
   tianguis:  { label:'Tianguis',  color:'#c8f135', bg:'rgba(200,241,53,0.12)' },
+  local:     { label:'Local',     color:'#ffb84d', bg:'rgba(255,184,77,0.08)' },
 }
 
 const PAGO_INFO: Record<string, { label: string; color: string }> = {

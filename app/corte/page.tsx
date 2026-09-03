@@ -8,7 +8,7 @@ const supabase = createBrowserClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
 )
 
-type Canal = 'whatsapp' | 'uber_eats' | 'rappi' | 'didi_food' | 'tianguis'
+type Canal = 'whatsapp' | 'uber_eats' | 'rappi' | 'didi_food' | 'tianguis' | 'local'
 type MetodoPago = 'tarjeta' | 'efectivo' | 'transferencia' | 'terminal'
 
 const CANAL_INFO: Record<Canal, { label: string; color: string; bg: string }> = {
@@ -17,6 +17,7 @@ const CANAL_INFO: Record<Canal, { label: string; color: string; bg: string }> = 
   rappi:     { label:'Rappi',     color:'#ff441f', bg:'rgba(255,68,31,0.12)' },
   didi_food: { label:'DiDi Food', color:'#ff6b00', bg:'rgba(255,107,0,0.12)' },
   tianguis:  { label:'Tianguis',  color:'#c8f135', bg:'rgba(200,241,53,0.12)' },
+  local:     { label:'Local',     color:'#ffb84d', bg:'rgba(255,184,77,0.08)' },
 }
 
 const PAGOS_POR_CANAL: Record<Canal, MetodoPago[]> = {
@@ -25,6 +26,7 @@ const PAGOS_POR_CANAL: Record<Canal, MetodoPago[]> = {
   rappi:     ['tarjeta', 'efectivo'],
   didi_food: ['tarjeta', 'efectivo'],
   tianguis:  ['efectivo', 'transferencia'],
+  local:     ['efectivo', 'terminal'],
 }
 
 const DEFAULT_PAGO_CANAL: Record<Canal, MetodoPago> = {
@@ -33,6 +35,7 @@ const DEFAULT_PAGO_CANAL: Record<Canal, MetodoPago> = {
   rappi:     'tarjeta',
   didi_food: 'tarjeta',
   tianguis:  'efectivo',
+  local:     'efectivo',
 }
 
 const PAGO_LABEL: Record<MetodoPago, string> = {
@@ -40,7 +43,7 @@ const PAGO_LABEL: Record<MetodoPago, string> = {
 }
 
 const PRECIO_PAN_FIJO: Record<Canal, number> = {
-  tianguis: 30, whatsapp: 32, uber_eats: 70, rappi: 70, didi_food: 70,
+  tianguis: 30, whatsapp: 32, uber_eats: 70, rappi: 70, didi_food: 70, local: 35,
 }
 
 // Horario de turno por día de la semana (0=Dom, 1=Lun, ..., 6=Sáb)
@@ -64,6 +67,7 @@ type Pedido = {
   metodo_pago: MetodoPago
   hora: string
   estado: 'entregado'
+  numero_orden?: number | null
 }
 
 export default function CorteTurnoPage() {
@@ -118,7 +122,7 @@ export default function CorteTurnoPage() {
   const cargarPedidosDelDia = async () => {
     const { data } = await supabase
       .from('pedidos')
-      .select('id, canal, total, metodo_pago, created_at, pedido_items(producto_nombre, cantidad)')
+      .select('id, canal, total, metodo_pago, created_at, numero_orden, pedido_items(producto_nombre, cantidad)')
       .gte('created_at', (() => { const hoy = new Date(); hoy.setHours(0,0,0,0); return hoy.toISOString() })())
       .order('created_at', { ascending: true })
     if (data) {
@@ -133,6 +137,7 @@ export default function CorteTurnoPage() {
         metodo_pago: (p.metodo_pago || 'efectivo') as MetodoPago,
         hora: new Date(p.created_at).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }),
         estado: 'entregado',
+        numero_orden: (p as any).numero_orden ?? null,
       })))
     }
   }
@@ -515,18 +520,24 @@ export default function CorteTurnoPage() {
                   </div>
                 ) : (
                   <div style={{ display:'flex', flexDirection:'column', gap:6 }}>
-                    {pedidos.map(p => {
-                      const info = CANAL_INFO[p.canal]
-                      return (
-                        <div key={p.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 10px', background:'var(--surface2)', borderRadius:8 }}>
-                          <span style={{ fontSize:10, color:'var(--text3)', fontFamily:'monospace', minWidth:40 }}>{p.hora}</span>
-                          <span style={{ fontSize:10, padding:'2px 6px', borderRadius:4, background:info.bg, color:info.color, fontWeight:500, minWidth:70, textAlign:'center' }}>{info.label}</span>
-                          <span style={{ fontSize:12, color:'var(--text)', flex:1 }}>{p.items}</span>
-                          <span style={{ fontSize:13, fontWeight:600, color:'var(--accent)', minWidth:50, textAlign:'right' }}>${p.total}</span>
-                          <button onClick={() => eliminarPedido(p.id)} style={{ background:'none', border:'none', color:'var(--text3)', cursor:'pointer', fontSize:14 }}>✕</button>
-                        </div>
-                      )
-                    })}
+                            {pedidos.map(p => {
+                              const info = CANAL_INFO[p.canal]
+                              return (
+                                <div key={p.id} style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 10px', background:'var(--surface2)', borderRadius:8 }}>
+                                  <span style={{ fontSize:10, color:'var(--text3)', fontFamily:'monospace', minWidth:40 }}>{p.hora}</span>
+                                  <span style={{ fontSize:10, padding:'2px 6px', borderRadius:4, background:info.bg, color:info.color, fontWeight:500, minWidth:70, textAlign:'center' }}>{info.label}</span>
+                                  <span style={{ fontSize:12, color:'var(--text)', flex:1 }}>{p.items}</span>
+                                  <div style={{ display:'flex', flexDirection:'column', alignItems:'flex-end', minWidth:90 }}>
+                                    <span style={{ fontSize:12, color:'var(--text3)' }}>{p.metodo_pago ? PAGO_LABEL[p.metodo_pago] : ''}</span>
+                                    {p.canal === 'local' && p.numero_orden != null && (
+                                      <span style={{ fontSize:13, fontWeight:700, color:'var(--accent)' }}>#{p.numero_orden}</span>
+                                    )}
+                                  </div>
+                                  <span style={{ fontSize:13, fontWeight:600, color:'var(--accent)', minWidth:50, textAlign:'right' }}>${p.total}</span>
+                                  <button onClick={() => eliminarPedido(p.id)} style={{ background:'none', border:'none', color:'var(--text3)', cursor:'pointer', fontSize:14 }}>✕</button>
+                                </div>
+                              )
+                            })}
                   </div>
                 )}
               </div>
