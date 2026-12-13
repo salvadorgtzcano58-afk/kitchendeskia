@@ -73,13 +73,17 @@ export default function Sidebar() {
         boxShadow: drawerOpen ? '4px 0 24px rgba(0,0,0,0.5)' : 'none',
       }),
     }}>
-      <div style={{ padding: '20px 20px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <div>
-          <div style={{ fontFamily: 'system-ui', fontWeight: 800, fontSize: 17, color: 'var(--accent)', letterSpacing: -0.5 }}>
-            KitchenDeskia
-          </div>
-          <div style={{ fontSize: 9, color: 'var(--text3)', marginTop: 3, letterSpacing: 1, textTransform: 'uppercase' }}>
-            Dark Kitchen OS · Beta
+      <div style={{ padding: '18px 14px 14px 16px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/paneki-logo.png" alt="Paneki Neko" width={34} height={34} style={{ width: 34, height: 34, borderRadius: '50%', flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontFamily: 'system-ui', fontWeight: 800, fontSize: 16, color: 'var(--accent)', letterSpacing: -0.5 }}>
+              KitchenDeskia
+            </div>
+            <div style={{ fontSize: 9, color: 'var(--text3)', marginTop: 3, letterSpacing: 1, textTransform: 'uppercase' }}>
+              Kitchen OS · Beta
+            </div>
           </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

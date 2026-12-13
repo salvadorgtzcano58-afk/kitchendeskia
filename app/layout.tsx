@@ -3,7 +3,7 @@ import './globals.css'
 
 export const metadata: Metadata = {
   title: 'KitchenDeskia',
-  description: 'Dark Kitchen OS',
+  description: 'Kitchen OS',
 }
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

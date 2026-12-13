@@ -76,7 +76,7 @@ function ResetPasswordContent() {
           KitchenDeskia
         </div>
         <div style={{ fontSize:11, color:'#5a5c4e', textTransform:'uppercase', letterSpacing:2 }}>
-          Dark Kitchen OS · Beta
+          Kitchen OS · Beta
         </div>
       </div>
 
