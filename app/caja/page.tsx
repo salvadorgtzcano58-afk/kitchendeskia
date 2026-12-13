@@ -1,5 +1,5 @@
 'use client'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pagina, Tarjeta, Btn, Chip, Modal, Barra, Aviso, inputStyle } from '@/components/kd/ui'
 import {
   supabase, CANALES, NIVELES_PICANTE, PAGO_LABEL, CANAL_LABEL, DIAS, esApp, hoyLocal, diaSemana, horaLocal,
@@ -41,6 +41,13 @@ export default function CajaPage() {
   const [exito, setExito] = useState<{ numero: number | null; total: number; cambio: number | null; canal: CanalKD } | null>(null)
   const [cancelando, setCancelando] = useState<PedidoHoy | null>(null)
   const [faltaPicante, setFaltaPicante] = useState(false)
+
+  // Al agregar algo al pedido, se muestra completo para elegir picante y notas
+  const columnaTicket = useRef<HTMLDivElement>(null)
+  const ultimaLinea = lineas.length ? lineas[lineas.length - 1].key : null
+  useEffect(() => {
+    if (ultimaLinea) document.getElementById(`linea-${ultimaLinea}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [ultimaLinea])
 
   const hoy = hoyLocal()
   const dia = diaSemana(hoy)
@@ -270,16 +277,16 @@ export default function CajaPage() {
         </div>
 
         {/* Columna derecha: ticket */}
-        <div style={{ position: 'sticky', top: 0 }}>
+        <div ref={columnaTicket} style={{ position: 'sticky', top: 0, maxHeight: 'calc(100vh - 110px)', overflowY: 'auto', borderRadius: 10 }}>
           <Tarjeta titulo="Pedido" derecha={lineas.length > 0 ? <button onClick={() => setLineas([])} style={{ background: 'none', border: 'none', color: 'var(--text3)', fontSize: 11, cursor: 'pointer' }}>Vaciar</button> : null}>
             {lineas.length === 0 ? (
               <div style={{ fontSize: 12, color: 'var(--text3)', textAlign: 'center', padding: '24px 0' }}>Toca un ramen o un pan para empezar.</div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 'calc(100vh - 470px)', minHeight: 160, overflowY: 'auto', paddingRight: 2 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {lineas.map((l, i) => {
                   const primeroDelGrupo = l.grupo && lineas.findIndex(x => x.grupo === l.grupo) === i
                   return (
-                    <div key={l.key}>
+                    <div key={l.key} id={`linea-${l.key}`}>
                       {primeroDelGrupo && <div style={{ fontSize: 10, color: 'var(--accent)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 4 }}>🎁 {l.promo}</div>}
                       <div style={{ background: 'var(--surface2)', borderRadius: 8, padding: 10, borderLeft: l.grupo ? '2px solid var(--accent)' : '2px solid transparent' }}>
                         <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
@@ -351,7 +358,7 @@ export default function CajaPage() {
             {error && <div style={{ marginTop: 10 }}><Aviso tipo="error">{error}</Aviso></div>}
 
             <Btn tipo="primario" disabled={guardando || lineas.length === 0} onClick={cobrar}
-              style={{ width: '100%', marginTop: 14, padding: '14px', fontSize: 15 }}>
+              style={{ width: '100%', marginTop: 14, padding: '14px', fontSize: 15, position: 'sticky', bottom: 0, boxShadow: '0 -10px 16px var(--surface)' }}>
               {guardando ? 'Guardando…' : `Cobrar ${money(total)}`}
             </Btn>
           </Tarjeta>
