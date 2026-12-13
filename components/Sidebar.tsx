@@ -7,6 +7,11 @@ import { CentroNotificaciones, useTurnoNotificaciones, fetchNotificaciones, type
 
 const nav = [
   { label:'Dashboard',      icon:'📊', href:'/dashboard' },
+  { label:'Caja del local', icon:'🍜', href:'/caja' },
+  { label:'Metas',          icon:'🎯', href:'/metas' },
+  { label:'Corte del día',  icon:'💵', href:'/cortes' },
+  { label:'Insumos',        icon:'🥢', href:'/insumos' },
+  { label:'Recetas y costos', icon:'📋', href:'/recetas' },
   { label:'Mensajes',       icon:'💬', href:'/mensajes',      badge:'7',  badgeColor:'#ff5c4d' },
   { label:'Inventario',     icon:'📦', href:'/inventario' },
   { label:'Requisiciones',  icon:'🛒', href:'/requisiciones', badge:'2',  badgeColor:'#ff9a3c' },
