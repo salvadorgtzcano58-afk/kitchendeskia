@@ -107,6 +107,7 @@ export default function CortesPage() {
           <Btn onClick={() => setFecha(sumarDias(fecha, -1))}>←</Btn>
           <input type="date" value={fecha} onChange={e => e.target.value && setFecha(e.target.value)} style={inputStyle} />
           <Btn onClick={() => setFecha(sumarDias(fecha, 1))} disabled={fecha >= hoyLocal()}>→</Btn>
+          {fecha < hoyLocal() && <Btn tipo="suave" onClick={() => location.assign(`/caja?fecha=${fecha}`)}>+ Ventas de este día</Btn>}
         </>
       }
     >

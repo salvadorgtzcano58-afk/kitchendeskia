@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pagina, Tarjeta, Btn, Chip, Modal, Barra, Aviso, inputStyle } from '@/components/kd/ui'
 import {
   supabase, CANALES, NIVELES_PICANTE, PAGO_LABEL, CANAL_LABEL, DIAS, esApp, hoyLocal, diaSemana, horaLocal,
-  money, cargarConfig, resumir, mensajeError, CONFIG_DEFAULT,
+  money, cargarConfig, resumir, mensajeError, sumarDias, fechaLarga, CONFIG_DEFAULT,
   type CanalKD, type MetodoPagoKD, type ProductoKD, type Promo, type Servicio, type VentaDetalle, type MetaDia, type Config,
 } from '@/lib/kd'
 
@@ -15,6 +15,9 @@ type Linea = {
   promo?: string; grupo?: string
 }
 type PedidoHoy = { pedido_id: string; hora: string; canal: string; metodo: string | null; total: number; texto: string; numero: number | null }
+
+// En ventas de días pasados se puede guardar un pan aunque no recuerdes el sabor
+const PAN_SIN_SABOR: PanSabor = { id: '', nombre: 'No recuerdo el sabor', stock_actual: Infinity }
 
 const uid = () => Math.random().toString(36).slice(2, 10)
 
@@ -49,8 +52,28 @@ export default function CajaPage() {
     if (ultimaLinea) document.getElementById(`linea-${ultimaLinea}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [ultimaLinea])
 
+  // Día que se está registrando: null = hoy
+  const [fechaPasada, setFechaPasada] = useState<string | null>(null)
+  const [descontar, setDescontar] = useState(false)
+  const [tieneCorte, setTieneCorte] = useState(false)
   const hoy = hoyLocal()
-  const dia = diaSemana(hoy)
+  const pasada = fechaPasada !== null && fechaPasada < hoy
+  const fecha = pasada ? fechaPasada : hoy
+  const dia = diaSemana(fecha)
+
+  // Al cambiar de día se vacía el pedido, para no guardarlo en el día equivocado
+  const cambiarFecha = useCallback((f: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) return
+    setFechaPasada(f < hoyLocal() ? f : null)
+    setDescontar(false)
+    setLineas([]); setRecibido(''); setNotasPedido(''); setError(''); setFaltaPicante(false)
+  }, [])
+
+  // Desde el corte de un día se llega con /caja?fecha=AAAA-MM-DD
+  useEffect(() => {
+    const f = new URLSearchParams(location.search).get('fecha')
+    if (f) cambiarFecha(f)
+  }, [cambiarFecha])
 
   const cargarPanes = useCallback(async () => {
     const { data } = await supabase.from('productos').select('id, nombre, categoria, stock_actual').eq('activo', true).order('nombre')
@@ -61,7 +84,9 @@ export default function CajaPage() {
   }, [])
 
   const cargarVentas = useCallback(async () => {
-    const { data } = await supabase.from('kd_ventas_detalle').select('*').eq('fecha', hoy).order('created_at')
+    const { data } = await supabase.from('kd_ventas_detalle').select('*').eq('fecha', fecha).order('created_at')
+    const { data: corte } = await supabase.from('kd_cortes').select('id').eq('fecha', fecha).maybeSingle()
+    setTieneCorte(!!corte)
     const filas = (data ?? []) as VentaDetalle[]
     setVentasHoy(filas)
     const ids = [...new Set(filas.map(f => f.pedido_id))]
@@ -71,7 +96,7 @@ export default function CajaPage() {
       for (const p of (ps ?? []) as { id: string; numero_orden?: number | null }[]) m[String(p.id)] = p.numero_orden ?? null
       setNumeros(m)
     }
-  }, [hoy])
+  }, [fecha])
 
   useEffect(() => {
     supabase.from('kd_productos').select('*').eq('activo', true).order('orden').then(({ data }) => setProductos((data ?? []) as ProductoKD[]))
@@ -79,8 +104,9 @@ export default function CajaPage() {
     supabase.from('kd_metas_dia').select('*').then(({ data }) => setMetas((data ?? []) as MetaDia[]))
     cargarConfig().then(setCfg)
     cargarPanes()
-    cargarVentas()
-  }, [cargarPanes, cargarVentas])
+  }, [cargarPanes])
+
+  useEffect(() => { cargarVentas() }, [cargarVentas])
 
   const precioDe = useCallback((p: ProductoKD, c: CanalKD) => Number(esApp(c) ? p.precio_app : p.precio_local), [])
 
@@ -134,22 +160,23 @@ export default function CajaPage() {
   const cobrar = async () => {
     setError('')
     if (lineas.length === 0) return
-    if (lineas.some(l => l.tipo === 'ramen' && !l.picante)) { setFaltaPicante(true); setError('Elige el nivel de picante de cada ramen.'); return }
-    if (metodo === 'efectivo' && recibido && cambio !== null && cambio < 0) { setError('El efectivo recibido no alcanza para el total.'); return }
+    if (!pasada && lineas.some(l => l.tipo === 'ramen' && !l.picante)) { setFaltaPicante(true); setError('Elige el nivel de picante de cada ramen.'); return }
+    if (!pasada && metodo === 'efectivo' && recibido && cambio !== null && cambio < 0) { setError('El efectivo recibido no alcanza para el total.'); return }
     setGuardando(true)
     const payload = {
       canal, servicio, metodo_pago: metodo, notas: notasPedido,
+      ...(pasada ? { fecha, descontar_inventario: descontar } : {}),
       lineas: lineas.map(l => ({
         clave: l.clave, nombre: l.nombre, cantidad: l.cantidad, precio_lista: l.precio_lista,
         precio_cobrado: Math.round(l.precio_cobrado * 100) / 100,
         picante: l.picante ?? '', notas: l.notas ?? '', promo: l.promo ?? '', sabores: l.sabores ?? [],
       })),
     }
-    const { data, error: err } = await supabase.rpc('kd_registrar_pedido', { p: payload })
+    const { data, error: err } = await supabase.rpc(pasada ? 'kd_registrar_venta_pasada' : 'kd_registrar_pedido', { p: payload })
     setGuardando(false)
     if (err) { setError(mensajeError(err)); return }
     const r = data as { numero_orden: number | null; total: number }
-    setExito({ numero: r?.numero_orden ?? null, total, cambio, canal })
+    setExito({ numero: r?.numero_orden ?? null, total, cambio: pasada ? null : cambio, canal })
     setLineas([]); setRecibido(''); setNotasPedido(''); setFaltaPicante(false)
     cambiarCanal('local')
     cargarVentas(); cargarPanes()
@@ -164,30 +191,61 @@ export default function CajaPage() {
   }
 
   // ── Resumen del día ──
-  const resumen = useMemo(() => resumir(ventasHoy, productos, cfg), [ventasHoy, productos, cfg])
+  const ventasDia = useMemo(() => ventasHoy.filter(v => v.fecha === fecha), [ventasHoy, fecha])
+  const resumen = useMemo(() => resumir(ventasDia, productos, cfg), [ventasDia, productos, cfg])
   const metaHoy = metas.find(m => m.dia_semana === dia)
   const pedidosHoy: PedidoHoy[] = useMemo(() => {
     const m = new Map<string, PedidoHoy>()
-    for (const f of ventasHoy) {
-      const p = m.get(f.pedido_id) ?? { pedido_id: f.pedido_id, hora: horaLocal(f.created_at), canal: f.canal, metodo: f.metodo_pago, total: 0, texto: '', numero: numeros[f.pedido_id] ?? null }
+    for (const f of ventasDia) {
+      const p = m.get(f.pedido_id) ?? { pedido_id: f.pedido_id, hora: f.capturada_despues ? '—' : horaLocal(f.created_at), canal: f.canal, metodo: f.metodo_pago, total: 0, texto: '', numero: numeros[f.pedido_id] ?? null }
       p.total += Number(f.precio_cobrado)
       const extra = f.picante ? ` (${f.picante})` : f.sabores?.length ? ` (${f.sabores.join(', ')})` : ''
       p.texto += (p.texto ? ' · ' : '') + `${f.cantidad > 1 ? f.cantidad + '× ' : ''}${f.nombre}${extra}`
       m.set(f.pedido_id, p)
     }
     return [...m.values()].reverse()
-  }, [ventasHoy, numeros])
+  }, [ventasDia, numeros])
 
   const ramenes = productos.filter(p => p.tipo === 'ramen')
   const productosPan = productos.filter(p => p.tipo !== 'ramen')
+  // Sin descontar inventario, la existencia de hoy no limita lo que se vendió otro día
+  const panesCaja = !pasada ? panes : [PAN_SIN_SABOR, ...(descontar ? panes : panes.map(p => ({ ...p, stock_actual: Infinity })))]
   const promosHoy = promos.filter(p => p.dias.includes(dia))
 
   return (
     <Pagina
       titulo="Caja del local"
-      subtitulo={`${DIAS[dia]} · ${metaHoy?.abierto === false ? 'hoy no abre el local' : `meta: ${metaHoy?.meta_ramen ?? '—'} ramen y ${money(metaHoy?.meta_venta ?? 0)}`}`}
-      acciones={<Btn tipo="suave" onClick={() => location.assign('/cortes')}>Cerrar el día →</Btn>}
+      subtitulo={`${DIAS[dia]} · ${metaHoy?.abierto === false ? `${pasada ? 'ese día' : 'hoy'} no abre el local` : `meta: ${metaHoy?.meta_ramen ?? '—'} ramen y ${money(metaHoy?.meta_venta ?? 0)}`}`}
+      acciones={
+        <>
+          <label style={{ fontSize: 11, color: 'var(--text3)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            Día de la venta
+            <input type="date" value={fecha} max={hoy} onChange={e => cambiarFecha(e.target.value)}
+              style={{ ...inputStyle, border: pasada ? '1px solid var(--orange)' : '1px solid var(--border)' }} />
+          </label>
+          <Btn tipo="suave" onClick={() => location.assign('/cortes')}>Cerrar el día →</Btn>
+        </>
+      }
     >
+      {pasada && (
+        <div style={{ marginBottom: 16, padding: '12px 14px', borderRadius: 10, background: 'var(--surface2)', border: '1px solid var(--orange)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--orange)' }}>Registrando ventas del {fechaLarga(fecha).toLowerCase()}</div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <Btn onClick={() => cambiarFecha(sumarDias(fecha, -1))}>← Día anterior</Btn>
+              <Btn onClick={() => cambiarFecha(sumarDias(fecha, 1))}>Día siguiente →</Btn>
+              <Btn tipo="primario" onClick={() => cambiarFecha(hoy)}>Volver a hoy</Btn>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 10, fontSize: 12, color: 'var(--text2)' }}>
+            ¿Descontar del inventario?
+            <Chip activo={!descontar} onClick={() => setDescontar(false)}>No</Chip>
+            <Chip activo={descontar} onClick={() => setDescontar(true)}>Sí</Chip>
+            <span style={{ fontSize: 11, color: 'var(--text3)' }}>Deja «No» si contaste tu inventario después de ese día: el conteo ya incluye lo que se vendió.</span>
+          </div>
+          {tieneCorte && <div style={{ fontSize: 12, color: 'var(--orange)', marginTop: 10 }}>Este día ya tiene corte guardado. Al terminar, ábrelo en Corte del día y toca «Actualizar corte».</div>}
+        </div>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 380px', gap: 16, alignItems: 'start' }}>
         {/* Columna izquierda: productos */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -233,13 +291,13 @@ export default function CajaPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
               <Btn tipo="suave" disabled={esApp(canal)} onClick={() => setPromoAbierto(true)}>🎁 Aplicar promo</Btn>
               <span style={{ fontSize: 12, color: 'var(--text3)' }}>
-                {promosHoy.length ? `Hoy toca: ${promosHoy.map(p => p.nombre).join(' · ')}` : 'Hoy no hay promo del día.'} Se aplica solo si el cliente la pide.
+                {promosHoy.length ? `${pasada ? 'Ese día tocaba' : 'Hoy toca'}: ${promosHoy.map(p => p.nombre).join(' · ')}` : `${pasada ? 'Ese día no había' : 'Hoy no hay'} promo del día.`} Se aplica solo si el cliente la pide.
               </span>
             </div>
           </Tarjeta>
 
           {/* Hoy */}
-          <Tarjeta titulo={`Hoy · ${pedidosHoy.length} pedido${pedidosHoy.length === 1 ? '' : 's'}`}>
+          <Tarjeta titulo={`${pasada ? fechaLarga(fecha) : 'Hoy'} · ${pedidosHoy.length} pedido${pedidosHoy.length === 1 ? '' : 's'}`}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14, marginBottom: 14 }}>
               <div>
                 <div style={{ fontSize: 11, color: 'var(--text3)' }}>Ramen</div>
@@ -257,7 +315,7 @@ export default function CajaPage() {
               </div>
             </div>
             {pedidosHoy.length === 0 ? (
-              <div style={{ fontSize: 12, color: 'var(--text3)', textAlign: 'center', padding: '12px 0' }}>Todavía no hay pedidos hoy.</div>
+              <div style={{ fontSize: 12, color: 'var(--text3)', textAlign: 'center', padding: '12px 0' }}>{pasada ? 'Todavía no hay pedidos registrados ese día.' : 'Todavía no hay pedidos hoy.'}</div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {pedidosHoy.map(p => (
@@ -344,7 +402,7 @@ export default function CajaPage() {
                   ))}
                 </div>
               )}
-              {metodo === 'efectivo' && !esApp(canal) && (
+              {metodo === 'efectivo' && !esApp(canal) && !pasada && (
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10 }}>
                   <input value={recibido} onChange={e => setRecibido(e.target.value)} placeholder="Recibido $" type="number" inputMode="decimal"
                     style={{ ...inputStyle, width: 120 }} />
@@ -359,7 +417,7 @@ export default function CajaPage() {
 
             <Btn tipo="primario" disabled={guardando || lineas.length === 0} onClick={cobrar}
               style={{ width: '100%', marginTop: 14, padding: '14px', fontSize: 15, position: 'sticky', bottom: 0, boxShadow: '0 -10px 16px var(--surface)' }}>
-              {guardando ? 'Guardando…' : `Cobrar ${money(total)}`}
+              {guardando ? 'Guardando…' : pasada ? `Guardar ${money(total)} · ${DIAS[dia].toLowerCase()} ${Number(fecha.slice(8))}` : `Cobrar ${money(total)}`}
             </Btn>
           </Tarjeta>
         </div>
@@ -369,7 +427,7 @@ export default function CajaPage() {
         <SelectorSabores
           titulo={selectorPan.nombre}
           piezas={selectorPan.tipo === 'pan' ? null : selectorPan.piezas_pan}
-          panes={panes} usados={usadosPorSabor}
+          panes={panesCaja} usados={usadosPorSabor}
           onCerrar={() => setSelectorPan(null)}
           onListo={s => { agregarPan(selectorPan, s); setSelectorPan(null) }}
         />
@@ -377,7 +435,7 @@ export default function CajaPage() {
 
       {promoAbierto && (
         <ConfiguradorPromo
-          promos={promos} dia={dia} ramenes={ramenes} productos={productos} panes={panes} usados={usadosPorSabor}
+          promos={promos} dia={dia} ramenes={ramenes} productos={productos} panes={panesCaja} usados={usadosPorSabor} pasada={pasada}
           onCerrar={() => setPromoAbierto(false)}
           onAgregar={nuevas => { setLineas(prev => [...prev, ...nuevas]); setPromoAbierto(false) }}
         />
@@ -404,7 +462,7 @@ export default function CajaPage() {
           <div style={{ fontSize: 13, color: 'var(--text2)', lineHeight: 1.5 }}>
             {cancelando.numero != null ? `#${cancelando.numero} · ` : ''}{cancelando.texto} · {money(cancelando.total)}
           </div>
-          <div style={{ fontSize: 12, color: 'var(--text3)', marginTop: 8 }}>Se borra de las ventas y regresan al inventario los insumos y los panes.</div>
+          <div style={{ fontSize: 12, color: 'var(--text3)', marginTop: 8 }}>Se borra de las ventas. Si descontó inventario, regresan los insumos y los panes.</div>
           <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
             <Btn onClick={() => setCancelando(null)} style={{ flex: 1 }}>No</Btn>
             <Btn tipo="peligro" onClick={confirmarCancelacion} style={{ flex: 1 }}>Sí, cancelar</Btn>
@@ -457,7 +515,7 @@ function SaboresGrid({ panes, elegidos, disponibles, bloqueado, onElegir, onQuit
                 border: n ? '1px solid rgba(200,241,53,0.4)' : '1px solid var(--border)', opacity: quedan <= 0 && !n ? 0.35 : 1,
               }}>
               {p.nombre}{n ? <b> ×{n}</b> : null}
-              <span style={{ fontSize: 9, color: 'var(--text3)', marginLeft: 4 }}>{quedan <= 0 ? 'agotado' : quedan}</span>
+              <span style={{ fontSize: 9, color: 'var(--text3)', marginLeft: 4 }}>{quedan <= 0 ? 'agotado' : Number.isFinite(quedan) ? quedan : ''}</span>
             </button>
             {n > 0 && (
               <button onClick={() => onQuitar(p)} title="Quitar uno"
@@ -471,8 +529,8 @@ function SaboresGrid({ panes, elegidos, disponibles, bloqueado, onElegir, onQuit
 }
 
 // ── Configurador de promo ────────────────────────────────────────────────
-function ConfiguradorPromo({ promos, dia, ramenes, productos, panes, usados, onCerrar, onAgregar }: {
-  promos: Promo[]; dia: number; ramenes: ProductoKD[]; productos: ProductoKD[]; panes: PanSabor[]; usados: Record<string, number>
+function ConfiguradorPromo({ promos, dia, ramenes, productos, panes, usados, pasada, onCerrar, onAgregar }: {
+  promos: Promo[]; dia: number; ramenes: ProductoKD[]; productos: ProductoKD[]; panes: PanSabor[]; usados: Record<string, number>; pasada: boolean
   onCerrar: () => void; onAgregar: (l: Linea[]) => void
 }) {
   const [promo, setPromo] = useState<Promo | null>(null)
@@ -496,14 +554,14 @@ function ConfiguradorPromo({ promos, dia, ramenes, productos, panes, usados, onC
   const listaPan = panProducto ? (panProducto.tipo === 'pan' ? Number(panProducto.precio_local) * (promo?.panes_cantidad ?? 0) : Number(panProducto.precio_local)) : 0
   const valorMenu = listaRamen + listaPan
   const cobra = !promo ? 0 : promo.tipo_precio === 'fijo' ? Number(promo.precio) : listaRamen + Number(promo.precio)
-  const completo = !!promo && slots.every(s => s.clave && s.picante) && sabores.length === promo.panes_cantidad
+  const completo = !!promo && slots.every(s => s.clave && (s.picante || pasada)) && sabores.length === promo.panes_cantidad
 
   const agregar = () => {
     if (!promo || !completo) return
     const grupo = uid()
     const lineas: Linea[] = slots.map(s => {
       const r = ramenes.find(x => x.clave === s.clave)!
-      return { key: uid(), clave: r.clave, nombre: r.nombre, tipo: 'ramen', cantidad: 1, precio_lista: Number(r.precio_local), precio_cobrado: Number(r.precio_local), picante: s.picante!, promo: promo.nombre, grupo }
+      return { key: uid(), clave: r.clave, nombre: r.nombre, tipo: 'ramen', cantidad: 1, precio_lista: Number(r.precio_local), precio_cobrado: Number(r.precio_local), picante: s.picante ?? undefined, promo: promo.nombre, grupo }
     })
     if (panProducto && promo.panes_cantidad > 0) {
       const esPieza = panProducto.tipo === 'pan'
@@ -539,7 +597,7 @@ function ConfiguradorPromo({ promos, dia, ramenes, productos, panes, usados, onC
               style={{ textAlign: 'left', padding: 14, borderRadius: 10, background: 'var(--surface2)', border: p.dias.includes(dia) ? '1px solid var(--accent)' : '1px solid var(--border)', color: 'var(--text)', cursor: 'pointer' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
                 <span style={{ fontSize: 14, fontWeight: 700 }}>{p.nombre}</span>
-                {p.dias.includes(dia) && <span style={{ fontSize: 10, color: 'var(--accent)', fontWeight: 700 }}>HOY</span>}
+                {p.dias.includes(dia) && <span style={{ fontSize: 10, color: 'var(--accent)', fontWeight: 700 }}>{pasada ? 'ESE DÍA' : 'HOY'}</span>}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text3)', marginTop: 4 }}>
                 {p.descripcion} · {p.tipo_precio === 'fijo' ? `${money(p.precio)} el combo` : p.precio > 0 ? `ramen a precio normal + ${money(p.precio)}` : 'ramen a precio normal, pan de regalo'}
@@ -585,7 +643,7 @@ function ConfiguradorPromo({ promos, dia, ramenes, productos, panes, usados, onC
           <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
             <Btn onClick={() => setPromo(null)} style={{ flex: 1 }}>← Otra promo</Btn>
             <Btn tipo="primario" disabled={!completo} onClick={agregar} style={{ flex: 2 }}>
-              {completo ? 'Agregar al pedido' : 'Elige ramen, picante y panes'}
+              {completo ? 'Agregar al pedido' : pasada ? 'Elige ramen y panes' : 'Elige ramen, picante y panes'}
             </Btn>
           </div>
         </div>
