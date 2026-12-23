@@ -38,6 +38,7 @@ export type VentaDetalle = {
   producto_clave: string; nombre: string; cantidad: number
   precio_lista: number; precio_cobrado: number; costo: number
   picante: string | null; notas: string | null; promo: string | null; sabores: string[] | null
+  capturada_despues?: boolean
 }
 export type MetaDia = { dia_semana: number; abierto: boolean; meta_ramen: number; meta_venta: number }
 export type Config = Record<string, number>
@@ -177,6 +178,7 @@ export function resumir(filas: VentaDetalle[], productos: ProductoKD[], cfg: Con
 
 export function mensajeError(e: unknown): string {
   const m = (e as { message?: string })?.message ?? String(e)
+  if (m.includes('kd_registrar_venta_pasada')) return 'Falta correr la migración 004 en Supabase para registrar ventas de días pasados. No se guardó nada.'
   if (m.includes('stock_no_negativo')) return 'Uno de los sabores de pan ya no tiene existencia. Revisa Inventario › Panes.'
   return m
 }
